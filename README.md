@@ -68,5 +68,11 @@ Copy `hyground.aar` into `hyground-android/app/libs/`. During the MVP,
   userspace via a gVisor netstack over `ipv6rwc` and a custom `conn.Bind`. The
   integration test (`internal/dataplane`) stands up two cores and passes TCP
   traffic through the inner tunnel — the Pass-2 definition of done.
-- **Pass 3** (next): wire the `bind/` tunnel methods to the data plane and
-  produce the `gomobile` `.aar`.
+- **Pass 3** (done, except the binary `.aar`): the `bind/` facade is wired to a
+  real client tunnel (`internal/client` brings up Yggdrasil + the WireGuard
+  tunnel from the VpnService fd), with WireGuard key persistence and route-mode
+  AllowedIPs. The gomobile binding surface is verified with `gobind` (generates
+  `Core`/`Bind`/`SocketProtector`/`StatusListener` Java cleanly). Producing the
+  actual `.aar` needs the Android SDK + NDK (`make aar`); it is not built here
+  because this environment has no access to the Android SDK repository.
+- **Pass 4** (next): Android VpnService end-to-end + Compose UI on a device.

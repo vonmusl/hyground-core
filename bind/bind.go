@@ -5,8 +5,8 @@
 // SocketProtector and StatusListener. No maps, generics, or channels appear in
 // any exported signature. Rich state is passed as JSON strings.
 //
-// The private key never leaves the core: the UI receives only the fingerprint,
-// the public key, and authenticated responses from Request.
+// The private key never leaves the core: the UI receives only fingerprints, the
+// WireGuard public key, and authenticated responses from Request.
 //
 // Build for Android with:
 //
@@ -21,12 +21,18 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"sync"
 
 	"codeberg.org/vonmusl/hyground-core/identity"
+	"codeberg.org/vonmusl/hyground-core/internal/client"
 	"codeberg.org/vonmusl/hyground-core/internal/wg"
 	"codeberg.org/vonmusl/hyground-core/mtls"
+	"golang.zx2c4.com/wireguard/tun"
 )
+
+// wgPort is the fixed WireGuard UDP port used on both ends, over Yggdrasil.
+const wgPort = 51820
 
 // SocketProtector escapes a socket fd from the platform VPN tun. On Android it
 // is implemented by calling VpnService.protect(fd).
@@ -41,7 +47,8 @@ type StatusListener interface {
 
 // Core is the single entry point the UI holds. Construct it with NewCore.
 type Core struct {
-	id *identity.Identity
+	id    *identity.Identity
+	wgKey wg.Keypair
 
 	mu        sync.Mutex
 	protector SocketProtector
@@ -49,30 +56,45 @@ type Core struct {
 	tunFD     int
 	routeMode wg.RouteMode
 
-	// App-plane target for Request. Set via SetServer.
+	// Yggdrasil peers and server data-plane parameters.
+	yggPeers      []string
+	serverYggAddr string
+	serverWGKey   string
+	lanSubnet     string
+
+	// App-plane target for Request (server inner address + pinned fingerprint).
 	serverAddr        string
 	serverFingerprint string
+
+	// Active connection, nil when disconnected.
+	conn *client.Client
 }
 
-// NewCore loads (or generates) the node identity from dataDir and returns a
-// ready facade. The data-plane tunnel is not started until Connect.
+// NewCore loads (or generates) the node identity and WireGuard key from
+// dataDir and returns a ready facade. The tunnel is not started until Connect.
 func NewCore(dataDir string) (*Core, error) {
 	id, err := identity.Load(dataDir)
 	if err != nil {
 		return nil, err
 	}
-	return &Core{id: id, routeMode: wg.RouteLAN, tunFD: -1}, nil
+	wgKey, err := wg.LoadOrCreateKeypair(filepath.Join(dataDir, "wg.key"))
+	if err != nil {
+		return nil, err
+	}
+	return &Core{id: id, wgKey: wgKey, routeMode: wg.RouteLAN, tunFD: -1}, nil
 }
 
-// Fingerprint returns this node's SPKI fingerprint (to be enrolled on the
-// server via `hygnd enroll`).
+// Fingerprint returns this node's SPKI fingerprint (mutual-TLS identity).
 func (c *Core) Fingerprint() string { return c.id.Fingerprint() }
 
 // PublicKey returns this node's hex-encoded ed25519 public key.
 func (c *Core) PublicKey() string { return c.id.PublicKey() }
 
-// SetSocketProtector injects the platform socket protector. The core calls it
-// for every peering socket it opens (Pass 2).
+// WGPublicKey returns this node's WireGuard public key, to be enrolled as a
+// peer on the server.
+func (c *Core) WGPublicKey() string { return c.wgKey.Public }
+
+// SetSocketProtector injects the platform socket protector.
 func (c *Core) SetSocketProtector(p SocketProtector) {
 	c.mu.Lock()
 	c.protector = p
@@ -93,8 +115,26 @@ func (c *Core) SetTunFD(fd int) {
 	c.mu.Unlock()
 }
 
-// SetServer configures the app-plane target: the server address (host:port,
-// typically the server's Yggdrasil IPv6) and the pinned server fingerprint.
+// AddYggPeer adds a Yggdrasil peer URI (e.g. "tls://host:port").
+func (c *Core) AddYggPeer(uri string) {
+	c.mu.Lock()
+	c.yggPeers = append(c.yggPeers, uri)
+	c.mu.Unlock()
+}
+
+// SetTunnel configures the data-plane target: the server's Yggdrasil address
+// (the WireGuard endpoint), the server's WireGuard public key, and the server
+// LAN subnet routed in split ("lan") mode.
+func (c *Core) SetTunnel(serverYggAddr, serverWGPublicKey, lanSubnet string) {
+	c.mu.Lock()
+	c.serverYggAddr = serverYggAddr
+	c.serverWGKey = serverWGPublicKey
+	c.lanSubnet = lanSubnet
+	c.mu.Unlock()
+}
+
+// SetServer configures the app-plane target for Request: the server's address
+// (host:port, reachable through the tunnel) and its pinned fingerprint.
 func (c *Core) SetServer(addr, fingerprint string) {
 	c.mu.Lock()
 	c.serverAddr = addr
@@ -102,20 +142,67 @@ func (c *Core) SetServer(addr, fingerprint string) {
 	c.mu.Unlock()
 }
 
-// Connect brings up the data-plane tunnel. (Pass 2.)
+// Connect brings up Yggdrasil and the WireGuard-over-Yggdrasil tunnel using the
+// VpnService tun fd. The fd, server address, and server WireGuard key must be
+// set first.
 func (c *Core) Connect() error {
+	c.mu.Lock()
+	if c.conn != nil {
+		c.mu.Unlock()
+		return errors.New("bind: already connected")
+	}
+	fd := c.tunFD
+	cfg := client.Config{
+		Cert:              c.id.TLSCertificate(),
+		Peers:             append([]string(nil), c.yggPeers...),
+		ListenPort:        wgPort,
+		WGPrivateKey:      c.wgKey.Private,
+		ServerWGPublicKey: c.serverWGKey,
+		ServerWGEndpoint:  fmt.Sprintf("[%s]:%d", c.serverYggAddr, wgPort),
+		AllowedIPs:        allowedIPs(c.routeMode, c.lanSubnet),
+	}
+	c.mu.Unlock()
+
+	if fd < 0 {
+		return errors.New("bind: tun fd not set; call SetTunFD first")
+	}
+	if cfg.ServerWGPublicKey == "" || c.serverYggAddr == "" {
+		return errors.New("bind: server not configured; call SetTunnel first")
+	}
+
+	innerTun, _, err := tun.CreateUnmonitoredTUNFromFD(fd)
+	if err != nil {
+		return fmt.Errorf("bind: open tun fd: %w", err)
+	}
+	cfg.InnerTun = innerTun
+
+	conn, err := client.Connect(cfg)
+	if err != nil {
+		return err
+	}
+
+	c.mu.Lock()
+	c.conn = conn
+	c.mu.Unlock()
 	c.emitStatus()
-	return wg.ErrNotImplemented
+	return nil
 }
 
-// Disconnect tears the tunnel down. (Pass 2.)
+// Disconnect tears the tunnel down.
 func (c *Core) Disconnect() error {
+	c.mu.Lock()
+	conn := c.conn
+	c.conn = nil
+	c.mu.Unlock()
+	if conn != nil {
+		conn.Stop()
+	}
 	c.emitStatus()
-	return wg.ErrNotImplemented
+	return nil
 }
 
-// SetRouteMode switches between "lan" (split) and "full" tunnel. The mode is
-// recorded now; it takes effect on the tunnel in Pass 2.
+// SetRouteMode switches between "lan" (split) and "full" tunnel. If connected,
+// it must be re-applied by reconnecting (Pass 4 adds live reconfiguration).
 func (c *Core) SetRouteMode(mode string) error {
 	m := wg.RouteMode(mode)
 	if !m.Valid() {
@@ -129,13 +216,11 @@ func (c *Core) SetRouteMode(mode string) error {
 }
 
 // Status returns a JSON snapshot of the core state.
-func (c *Core) Status() string {
-	return c.statusJSON()
-}
+func (c *Core) Status() string { return c.statusJSON() }
 
 // Request performs an authenticated app-plane call to the configured server
-// over mutual TLS and returns the response body. The UI builds the application
-// plane on top of this without ever touching the private key.
+// over mutual TLS and returns the response body. On Android the server address
+// is reached through the tunnel by the platform network.
 func (c *Core) Request(method, path string, body []byte) ([]byte, error) {
 	c.mu.Lock()
 	addr, fp := c.serverAddr, c.serverFingerprint
@@ -145,15 +230,12 @@ func (c *Core) Request(method, path string, body []byte) ([]byte, error) {
 		return nil, errors.New("bind: server not configured; call SetServer first")
 	}
 
-	cfg := mtls.ClientTLSConfig(c.id, fp)
-	client := mtls.HTTPClient(cfg)
-
+	client := mtls.HTTPClient(mtls.ClientTLSConfig(c.id, fp))
 	u := url.URL{Scheme: "https", Host: addr, Path: path}
 	req, err := http.NewRequest(method, u.String(), bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("bind: build request: %w", err)
 	}
-
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("bind: request: %w", err)
@@ -170,19 +252,39 @@ func (c *Core) Request(method, path string, body []byte) ([]byte, error) {
 	return respBody, nil
 }
 
+// allowedIPs maps a route mode to WireGuard AllowedIPs.
+func allowedIPs(mode wg.RouteMode, lanSubnet string) []string {
+	if mode == wg.RouteFull {
+		return []string{"0.0.0.0/0", "::/0"}
+	}
+	if lanSubnet == "" {
+		return nil
+	}
+	return []string{lanSubnet}
+}
+
 func (c *Core) statusJSON() string {
 	c.mu.Lock()
+	connected := c.conn != nil
+	peers := 0
+	if c.conn != nil {
+		peers = c.conn.PeerCount()
+	}
 	st := struct {
 		Ygg         string `json:"ygg"`
 		Tunnel      string `json:"tunnel"`
+		Peers       int    `json:"peers"`
 		RouteMode   string `json:"route_mode"`
 		Fingerprint string `json:"fingerprint"`
+		WGPublicKey string `json:"wg_public_key"`
 		Server      string `json:"server,omitempty"`
 	}{
-		Ygg:         "down",
-		Tunnel:      "down",
+		Ygg:         upDown(connected && peers > 0),
+		Tunnel:      upDown(connected),
+		Peers:       peers,
 		RouteMode:   string(c.routeMode),
 		Fingerprint: c.id.Fingerprint(),
+		WGPublicKey: c.wgKey.Public,
 		Server:      c.serverAddr,
 	}
 	c.mu.Unlock()
@@ -192,6 +294,13 @@ func (c *Core) statusJSON() string {
 		return `{"error":"status marshal failed"}`
 	}
 	return string(b)
+}
+
+func upDown(up bool) string {
+	if up {
+		return "up"
+	}
+	return "down"
 }
 
 func (c *Core) emitStatus() {
