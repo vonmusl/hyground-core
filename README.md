@@ -47,14 +47,22 @@ make test         # go test ./...
 ## Building the Android .aar
 
 ```sh
-go install golang.org/x/mobile/cmd/gomobile@latest
-gomobile init
-make aar          # -> hyground.aar
+export ANDROID_HOME=$HOME/android-sdk
+export ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018
+go install golang.org/x/mobile/cmd/gomobile@latest golang.org/x/mobile/cmd/gobind@latest
+go get golang.org/x/mobile/bind          # add x/mobile to the module
+make aar                                  # -> hyground.aar (all four ABIs)
+cp hyground.aar ../hyground-android/app/libs/
 ```
 
-Copy `hyground.aar` into `hyground-android/app/libs/`. During the MVP,
-**hyground-server** and the gomobile build consume this module via a local
-`replace` directive pointing at this checkout.
+The Android NDK has no linux/arm64 host toolchain, so on an arm64 host (e.g. a
+Raspberry Pi) the build runs the x86_64 NDK clang under qemu user emulation —
+this `.aar` was built that way. Full instructions for both x86_64 and arm64
+hosts, plus a no-NDK binding-surface check with `gobind`, are in
+[docs/BUILD-ANDROID.md](docs/BUILD-ANDROID.md).
+
+During the MVP, **hyground-server** and the gomobile build consume this module
+via a local `replace` directive pointing at this checkout.
 
 ## License
 
@@ -68,11 +76,11 @@ Copy `hyground.aar` into `hyground-android/app/libs/`. During the MVP,
   userspace via a gVisor netstack over `ipv6rwc` and a custom `conn.Bind`. The
   integration test (`internal/dataplane`) stands up two cores and passes TCP
   traffic through the inner tunnel — the Pass-2 definition of done.
-- **Pass 3** (done, except the binary `.aar`): the `bind/` facade is wired to a
-  real client tunnel (`internal/client` brings up Yggdrasil + the WireGuard
-  tunnel from the VpnService fd), with WireGuard key persistence and route-mode
-  AllowedIPs. The gomobile binding surface is verified with `gobind` (generates
-  `Core`/`Bind`/`SocketProtector`/`StatusListener` Java cleanly). Producing the
-  actual `.aar` needs the Android SDK + NDK (`make aar`); it is not built here
-  because this environment has no access to the Android SDK repository.
+- **Pass 3** (done): the `bind/` facade is wired to a real client tunnel
+  (`internal/client` brings up Yggdrasil + the WireGuard tunnel from the
+  VpnService fd), with WireGuard key persistence and route-mode AllowedIPs.
+  `make aar` produces `hyground.aar` with all four ABIs and the
+  `Core`/`Bind`/`SocketProtector`/`StatusListener` Java classes (built and
+  verified on a linux/arm64 host via qemu emulation; see
+  [docs/BUILD-ANDROID.md](docs/BUILD-ANDROID.md)).
 - **Pass 4** (next): Android VpnService end-to-end + Compose UI on a device.
