@@ -16,9 +16,11 @@ UI ever touches a private key.
   the SHA-256 of its certificate SPKI (its *fingerprint*).
 - **mTLS** (`mtls`) — mutual TLS 1.3 with no CA: trust is a
   fingerprint allowlist (server) / pin (client). No passwords anywhere.
-- **Data plane** (`internal/ygg`, `internal/wg`, `internal/dataplane`) —
-  WireGuard (userspace) tunnelled over Yggdrasil. *Stubbed in Pass 1;
-  implemented in Pass 2.*
+- **Data plane** (`internal/ygg`, `internal/wg`, `internal/dataplane`,
+  `internal/netstack`) — WireGuard (userspace) tunnelled over Yggdrasil, fully
+  in-process: a gVisor netstack over the Yggdrasil L3 stream (`ipv6rwc`) plus a
+  custom wireguard-go `conn.Bind` whose UDP endpoint is the peer's Yggdrasil
+  IPv6. Two cores establish the tunnel and pass traffic with no OS tun.
 - **Facade** (`bind/`) — a gomobile-safe surface (`*Core`) exposing tunnel
   control, an authenticated `Request`, and identity. Only string/[]byte/numeric/
   bool/error and callback interfaces cross the boundary.
@@ -60,6 +62,11 @@ Copy `hyground.aar` into `hyground-android/app/libs/`. During the MVP,
 
 ## Status
 
-**Pass 1**: identity, mTLS, and the `bind/` facade are implemented and tested.
-The data plane (Yggdrasil + WireGuard chaining) is stubbed; see the package
-doc comments in `internal/ygg`, `internal/wg`, and `internal/dataplane`.
+- **Pass 1** (done): identity, mTLS, and the `bind/` facade.
+- **Pass 2** (done): the Yggdrasil + WireGuard data plane. Embeds
+  `yggdrasil-go` and `wireguard-go`; chains WireGuard over Yggdrasil in
+  userspace via a gVisor netstack over `ipv6rwc` and a custom `conn.Bind`. The
+  integration test (`internal/dataplane`) stands up two cores and passes TCP
+  traffic through the inner tunnel — the Pass-2 definition of done.
+- **Pass 3** (next): wire the `bind/` tunnel methods to the data plane and
+  produce the `gomobile` `.aar`.
