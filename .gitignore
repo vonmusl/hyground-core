@@ -1,0 +1,14 @@
+# Build artifacts
+/hyground.aar
+/hyground-sources.jar
+*.aar
+*.test
+*.out
+
+# Local data / generated identity
+/data/
+*.key
+*.crt
+
+# Editor / OS
+.DS_Store
