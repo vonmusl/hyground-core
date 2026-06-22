@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"path/filepath"
 	"sync"
 
@@ -33,6 +32,11 @@ import (
 
 // wgPort is the fixed WireGuard UDP port used on both ends, over Yggdrasil.
 const wgPort = 51820
+
+// innerSubnet is the tunnel's inner address range (client and server inner
+// addresses live here). It is always routed through the tunnel so the app plane
+// can reach the server's inner address in either route mode.
+const innerSubnet = "10.10.0.0/24"
 
 // SocketProtector escapes a socket fd from the platform VPN tun. On Android it
 // is implemented by calling VpnService.protect(fd).
@@ -231,8 +235,9 @@ func (c *Core) Request(method, path string, body []byte) ([]byte, error) {
 	}
 
 	client := mtls.HTTPClient(mtls.ClientTLSConfig(c.id, fp))
-	u := url.URL{Scheme: "https", Host: addr, Path: path}
-	req, err := http.NewRequest(method, u.String(), bytes.NewReader(body))
+	// path may include a query string (e.g. "/fs?path=/srv"); build the full URL
+	// so it is preserved rather than percent-escaped as a path segment.
+	req, err := http.NewRequest(method, "https://"+addr+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("bind: build request: %w", err)
 	}
@@ -257,10 +262,12 @@ func allowedIPs(mode wg.RouteMode, lanSubnet string) []string {
 	if mode == wg.RouteFull {
 		return []string{"0.0.0.0/0", "::/0"}
 	}
-	if lanSubnet == "" {
-		return nil
+	// Split tunnel: the inner subnet (for the app plane) plus the server LAN.
+	ips := []string{innerSubnet}
+	if lanSubnet != "" {
+		ips = append(ips, lanSubnet)
 	}
-	return []string{lanSubnet}
+	return ips
 }
 
 func (c *Core) statusJSON() string {

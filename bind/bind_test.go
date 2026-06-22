@@ -89,7 +89,7 @@ func TestAllowedIPs(t *testing.T) {
 		t.Errorf("full allowed IPs = %v", full)
 	}
 	lan := allowedIPs("lan", "192.168.1.0/24")
-	if len(lan) != 1 || lan[0] != "192.168.1.0/24" {
-		t.Errorf("lan allowed IPs = %v", lan)
+	if len(lan) != 2 || lan[0] != "10.10.0.0/24" || lan[1] != "192.168.1.0/24" {
+		t.Errorf("lan allowed IPs = %v, want [10.10.0.0/24 192.168.1.0/24]", lan)
 	}
 }
