@@ -1,6 +1,6 @@
 # hyground-core
 
-The dual-use Go module at the heart of [hyground](https://codeberg.org/vonmusl) —
+The dual-use Go module at the heart of [hyground](https://github.com/vonmusl) —
 *the cloud within your reach*. It is consumed two ways from one codebase:
 
 - as an ordinary Go dependency by **hyground-server**, and

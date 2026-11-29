@@ -23,10 +23,10 @@ import (
 	"path/filepath"
 	"sync"
 
-	"codeberg.org/vonmusl/hyground-core/identity"
-	"codeberg.org/vonmusl/hyground-core/internal/client"
-	"codeberg.org/vonmusl/hyground-core/internal/wg"
-	"codeberg.org/vonmusl/hyground-core/mtls"
+	"github.com/vonmusl/hyground-core/identity"
+	"github.com/vonmusl/hyground-core/internal/client"
+	"github.com/vonmusl/hyground-core/internal/wg"
+	"github.com/vonmusl/hyground-core/mtls"
 	"golang.zx2c4.com/wireguard/tun"
 )
 

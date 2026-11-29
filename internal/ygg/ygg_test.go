@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"codeberg.org/vonmusl/hyground-core/identity"
-	"codeberg.org/vonmusl/hyground-core/internal/ygg"
+	"github.com/vonmusl/hyground-core/identity"
+	"github.com/vonmusl/hyground-core/internal/ygg"
 )
 
 func newNode(t *testing.T, opts ygg.Options) *ygg.Node {

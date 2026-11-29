@@ -15,7 +15,7 @@ import (
 	"fmt"
 	"net/http"
 
-	"codeberg.org/vonmusl/hyground-core/identity"
+	"github.com/vonmusl/hyground-core/identity"
 )
 
 // Authorizer reports whether a peer SPKI fingerprint is trusted.

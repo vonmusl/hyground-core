@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"codeberg.org/vonmusl/hyground-core/identity"
+	"github.com/vonmusl/hyground-core/identity"
 )
 
 func newIdentity(t *testing.T) *identity.Identity {

@@ -24,9 +24,9 @@ import (
 	"net/netip"
 	"strings"
 
-	"codeberg.org/vonmusl/hyground-core/internal/netstack"
-	"codeberg.org/vonmusl/hyground-core/internal/wg"
-	"codeberg.org/vonmusl/hyground-core/internal/ygg"
+	"github.com/vonmusl/hyground-core/internal/netstack"
+	"github.com/vonmusl/hyground-core/internal/wg"
+	"github.com/vonmusl/hyground-core/internal/ygg"
 	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/tun"
 )

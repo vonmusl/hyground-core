@@ -1,4 +1,4 @@
-module codeberg.org/vonmusl/hyground-core
+module github.com/vonmusl/hyground-core
 
 go 1.26
 

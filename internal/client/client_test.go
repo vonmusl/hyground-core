@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"codeberg.org/vonmusl/hyground-core/identity"
-	"codeberg.org/vonmusl/hyground-core/internal/client"
-	"codeberg.org/vonmusl/hyground-core/internal/dataplane"
-	"codeberg.org/vonmusl/hyground-core/internal/wg"
-	"codeberg.org/vonmusl/hyground-core/internal/ygg"
+	"github.com/vonmusl/hyground-core/identity"
+	"github.com/vonmusl/hyground-core/internal/client"
+	"github.com/vonmusl/hyground-core/internal/dataplane"
+	"github.com/vonmusl/hyground-core/internal/wg"
+	"github.com/vonmusl/hyground-core/internal/ygg"
 	wgnetstack "golang.zx2c4.com/wireguard/tun/netstack"
 )
 
